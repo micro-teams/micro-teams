@@ -45,7 +45,7 @@ function Drawn({ frame, routes, visible }: { frame: Frame; routes: Routes; visib
   if (!Screen) throw new Error(`no screen for route "${frame.route}"`);
   return (
     <View style={[StyleSheet.absoluteFill, !visible && styles.hidden]}>
-      <FrameProvider frame={frame}>
+      <FrameProvider frame={frame} visible={visible}>
         <Screen />
       </FrameProvider>
     </View>
@@ -150,8 +150,8 @@ export function Shell({ routes }: { routes: Routes }) {
 
   // Overlays — dialogs, the live screen — over the whole window, rail and tab bar included: a
   // terminal gets every pixel there is, and a dialog's scrim dims everything behind it. Every
-  // stack's overlays stay mounted (a live screen keeps its connection while you look elsewhere);
-  // only the current stack's are shown.
+  // stack's overlays stay mounted (a live screen keeps its terminal and comes back to it while you
+  // look elsewhere); only the current stack's are shown.
   const overlays = [...keys].flatMap((key) => {
     const stack = key === currentKey ? stackOf(nav) : nav.stacks[key];
     const shown = topOpaque(stack);

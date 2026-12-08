@@ -247,3 +247,15 @@ test("the driver's commands are what the backend says it offers", () => {
   say(wires[0], { type: "commands", names: ["compact"] });
   expect(states.at(-1)!.commands).toEqual(["compact"]);
 });
+
+test("a screen closed while nobody looks stays closed, and dials again at its room when shown", () => {
+  const { screen, wires, tick } = rig();
+  screen.room(100, 30);
+  screen.start();
+  wires[0].onopen!();
+  screen.close(); // hidden, or the app went to the background: no longer a viewer
+  tick(60_000);
+  expect(wires).toHaveLength(1);
+  screen.start();
+  expect(wires.map((w) => w.path)).toEqual(["/s?cols=100&rows=30", "/s?cols=100&rows=30"]);
+});

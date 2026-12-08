@@ -40,9 +40,13 @@
  *   null when it is free or this person's.
  * ScreenSink — what drawOn takes: write(bytes), size(cols, rows), reset() (each new connection
  *   starts on a clean terminal).
- * useLiveScreen(sessionId) → { state, screen } — a LiveScreen over the session's substrate for the
- *   calling component's lifetime, redialled when the app returns to the foreground and giving the
- *   lease back when it leaves it.
+ * useLiveScreen(sessionId, visible?) → { state, screen } — a LiveScreen over the session's
+ *   substrate for the calling component's lifetime, connected only while it is visible (default
+ *   true) and the app is not in the background. A viewer sizes the machine's window for everybody,
+ *   so a frame the shell keeps mounted but hidden, or an app the person left, must not be one: it
+ *   would hold the window at its size for nobody. Leaving the foreground (iOS's inactive: the app
+ *   switcher, a system sheet) gives the lease back and keeps the connection; returning redials it,
+ *   since a process the OS suspended cannot know whether its socket survived.
  *
  * Example: const { screen } = useLiveScreen(sid); screen.drawOn(term); screen.room(80, 24);
  */
@@ -390,7 +394,7 @@ function base64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-export function useLiveScreen(sessionId: string) {
+export function useLiveScreen(sessionId: string, visible = true) {
   const { substrate, token } = useSession();
   const [state, setState] = useState<ScreenState>(INITIAL);
   const screen = useMemo(
@@ -408,12 +412,23 @@ export function useLiveScreen(sessionId: string) {
     [substrate, token, sessionId],
   );
   useEffect(() => {
-    screen.start();
-    const sub = AppState.addEventListener("change", (s) => (s === "active" ? screen.retry() : screen.release()));
+    let away = AppState.currentState === "background";
+    const sync = () => (visible && !away ? screen.start() : screen.close());
+    sync();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "background") {
+        away = true;
+        sync();
+      } else if (s !== "active") screen.release();
+      else if (away) {
+        away = false;
+        sync();
+      } else screen.retry();
+    });
     return () => {
       sub.remove();
       screen.close();
     };
-  }, [screen]);
+  }, [screen, visible]);
   return { state, screen };
 }

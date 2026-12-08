@@ -115,8 +115,8 @@ export class Connection {
     this.socket = null;
   }
 
-  /** The app came back to the foreground: the socket may be silently dead. The substrate needs
-   * nothing: a line silent for a second is dead, and a session without lines is replaced. */
+  /** The app came back to the foreground: the socket may be silently dead. The substrate looks
+   * for the suspension itself, on the socket's redial. */
   resumed() {
     this.socket?.resumed();
   }
