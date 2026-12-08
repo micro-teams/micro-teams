@@ -249,7 +249,7 @@ class HubMachine(val machineId: String) {
      * readopt after a burst of reconnects) sends to it, and the container then throws
      * IllegalStateException, or IOException when the connection breaks under the write. One missed
      * message is resynced by the next connection, on which the connector starts with no viewer and
-     * the hub subscribes again those it has, so it is logged rather than allowed to fail the caller.
+     * the hub subscribes again those it has, so it is logged rather than failing the caller.
      */
     fun send(msg: LinkMsg) {
         try {
