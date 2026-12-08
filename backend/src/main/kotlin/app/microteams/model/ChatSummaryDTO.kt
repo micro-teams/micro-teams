@@ -24,7 +24,7 @@ data class ChatSummaryDTO(
     @Schema(required = true, description = "")
     @param:JsonProperty("members", required = true)
     @get:JsonProperty("members", required = true)
-    val members: kotlin.collections.List<ChatMemberDTO>,
+    val members: kotlin.collections.List<@Valid ChatMemberDTO>,
     @Schema(
         required = true,
         description = "Last activity (last message time, else the chat's creation time)",

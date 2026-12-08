@@ -13,7 +13,7 @@ data class ListMachinesResponseDTO(
     @Schema(required = true, description = "")
     @param:JsonProperty("machines", required = true)
     @get:JsonProperty("machines", required = true)
-    val machines: kotlin.collections.List<MachineDTO>,
+    val machines: kotlin.collections.List<@Valid MachineDTO>,
     @field:Valid
     @Schema(required = true, description = "")
     @param:JsonProperty("page", required = true)

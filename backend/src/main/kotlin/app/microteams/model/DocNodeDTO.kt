@@ -30,7 +30,7 @@ data class DocNodeDTO(
     @Schema(description = "")
     @param:JsonProperty("children")
     @get:JsonProperty("children")
-    val children: kotlin.collections.List<DocNodeDTO>? = null,
+    val children: kotlin.collections.List<@Valid DocNodeDTO>? = null,
     @Schema(description = "")
     @param:JsonProperty("content")
     @get:JsonProperty("content")
@@ -39,7 +39,7 @@ data class DocNodeDTO(
     @Schema(description = "")
     @param:JsonProperty("history")
     @get:JsonProperty("history")
-    val history: kotlin.collections.List<DocCommitDTO>? = null,
+    val history: kotlin.collections.List<@Valid DocCommitDTO>? = null,
     @Schema(description = "")
     @param:JsonProperty("diff")
     @get:JsonProperty("diff")

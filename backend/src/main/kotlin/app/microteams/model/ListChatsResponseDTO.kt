@@ -13,7 +13,7 @@ data class ListChatsResponseDTO(
     @Schema(required = true, description = "")
     @param:JsonProperty("chats", required = true)
     @get:JsonProperty("chats", required = true)
-    val chats: kotlin.collections.List<ChatSummaryDTO>,
+    val chats: kotlin.collections.List<@Valid ChatSummaryDTO>,
     @field:Valid
     @Schema(required = true, description = "")
     @param:JsonProperty("page", required = true)

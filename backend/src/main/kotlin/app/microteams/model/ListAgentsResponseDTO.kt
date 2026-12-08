@@ -13,7 +13,7 @@ data class ListAgentsResponseDTO(
     @Schema(required = true, description = "")
     @param:JsonProperty("agents", required = true)
     @get:JsonProperty("agents", required = true)
-    val agents: kotlin.collections.List<AgentDTO>,
+    val agents: kotlin.collections.List<@Valid AgentDTO>,
     @field:Valid
     @Schema(required = true, description = "")
     @param:JsonProperty("page", required = true)

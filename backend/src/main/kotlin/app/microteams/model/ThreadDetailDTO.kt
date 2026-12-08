@@ -18,5 +18,5 @@ data class ThreadDetailDTO(
     @Schema(required = true, description = "")
     @param:JsonProperty("members", required = true)
     @get:JsonProperty("members", required = true)
-    val members: kotlin.collections.List<ThreadMemberDTO>,
+    val members: kotlin.collections.List<@Valid ThreadMemberDTO>,
 ) {}

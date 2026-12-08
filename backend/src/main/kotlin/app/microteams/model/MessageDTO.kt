@@ -57,5 +57,5 @@ data class MessageDTO(
     )
     @param:JsonProperty("undelivered")
     @get:JsonProperty("undelivered")
-    val undelivered: kotlin.collections.List<UndeliveredDTO>? = null,
+    val undelivered: kotlin.collections.List<@Valid UndeliveredDTO>? = null,
 ) {}
