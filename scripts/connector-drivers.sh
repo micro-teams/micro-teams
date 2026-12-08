@@ -11,14 +11,14 @@
 # one without the other.
 #
 # Usage:
-#   scripts/connector-drivers.sh <out dir>   write claude.js, codex.js, pi.js and dsh.js into <out dir>
+#   scripts/connector-drivers.sh <out dir>   write claude.js, codex.js, pi.js, dsh.js and agy.js into <out dir>
 #
 # Needs go (to resolve the pin), git, node and npm.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULE=github.com/micro-teams/micro-connector/cli
-DRIVERS=(claude codex pi dsh)
+DRIVERS=(claude codex pi dsh agy)
 
 out="${1:?usage: connector-drivers.sh <out dir>}"
 mkdir -p "$out"

@@ -11,6 +11,7 @@ const copies = [
   ['dist/codex.js', '../backend/src/test/resources/applets/codex.js'],
   ['dist/pi.js', '../backend/src/test/resources/applets/pi.js'],
   ['dist/dsh.js', '../backend/src/test/resources/applets/dsh.js'],
+  ['dist/agy.js', '../backend/src/test/resources/applets/agy.js'],
 ]
 
 for (const [from, to] of copies) {
