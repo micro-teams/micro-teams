@@ -13,7 +13,7 @@ data class ListTeamsResponseDTO(
     @Schema(required = true, description = "")
     @param:JsonProperty("teams", required = true)
     @get:JsonProperty("teams", required = true)
-    val teams: kotlin.collections.List<TeamDTO>,
+    val teams: kotlin.collections.List<@Valid TeamDTO>,
     @field:Valid
     @Schema(required = true, description = "")
     @param:JsonProperty("page", required = true)
