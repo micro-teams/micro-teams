@@ -87,6 +87,11 @@ class AgyLaunchScriptTest {
     }
 
     @Test
+    fun aViewerMayCompact() {
+        assertEquals(listOf("compact"), driver.viewerCommands)
+    }
+
+    @Test
     fun aNewSessionSendsThePromptInPlanModeThenOpensThatConversation() {
         standInAgy(success)
         val (code, log) = launch()

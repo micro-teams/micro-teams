@@ -11,7 +11,9 @@
  *               conversation id agy answers with under our session id, and every launch opens the
  *               TUI on that conversation.
  *
- *               AgyDriver: name, appletSource, command(sessionId, cwd, resume).
+ *               A viewer may call the applet's `compact` (agy's /compact; viewerCommands).
+ *
+ *               AgyDriver: name, appletSource, viewerCommands, command(sessionId, cwd, resume).
  *               Example: driver.command("s1", "~/work", resume = false)
  *                        -> ["bash", "-lc", "<cd ~/work; agy-launch.sh>", "agy-launch", "s1"]
  *
@@ -30,6 +32,9 @@ class AgyDriver(private val appletStore: AppletStore) : AgentDriver {
     override val name = "agy"
 
     override val appletSource: String by lazy { appletStore.require("agy.js") }
+
+    /** The agy applet's `compact` (agy's /compact). */
+    override val viewerCommands = listOf("compact")
 
     private val launchScript: String by lazy {
         AgyDriver::class.java.getResourceAsStream("/drivers/agy-launch.sh")!!.bufferedReader().use {
