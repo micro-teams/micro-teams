@@ -189,7 +189,10 @@ sends every request directly, saying so on its lines panel (`/app/__lines`): wha
 does when its lines are down.
 
 `proxy_params` is Debian's; elsewhere set `Host` / `X-Real-IP` / `X-Forwarded-For` /
-`X-Forwarded-Proto` yourself — mt builds the machine-approval URL out of the forwarded headers.
+`X-Forwarded-Proto` yourself. The backend takes them as the request's scheme, host and client
+(`server.forward-headers-strategy=native`, from a private address such as this nginx on the same
+host): it builds the machine-approval URL out of them, and a browser's `Origin` must match them or
+POSTs and WebSocket handshakes are refused. `deploy/README.md` ("Origin and client") has the details.
 
 ### 4. Connect a machine, open an agent
 

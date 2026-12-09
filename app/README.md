@@ -127,6 +127,7 @@ the app dialled no line but the stack's (the default server is dialled only once
 - **Every request rides the lines but two kinds.** The calls to cheese-auth (`src/api/auth.ts`)
   go directly, and an installer download goes to the system's downloader over the one line that
   answers fastest (`quickestLine()`); why is in `src/transport/substrate.ts`. A request the
-  lines cannot carry goes directly too, and says so in the console and on the lines panel
+  lines cannot carry goes directly too — only after waiting a moment for a session that is
+  starting, being replaced or redialling its lines — and says so in the console and on the lines panel
   (*me → version → lines*, or `/app/__lines`), whose "copy diagnostics" button copies everything
   the client knows about its session, lines, streams and fallbacks.

@@ -11,15 +11,20 @@
  *   How a line is dialled, by its url or at its address, is the platform's (platform/lineSockets).
  * substrate.start() — starts the client if it has not started; for a server somebody just chose.
  * substrate.fetch(input, init) — fetch() over the lines. It goes to the network instead, logged
- *   with the reason and counted, when no session is live (waiting for one at most FALLBACK_AFTER
- *   after the start, and again whenever a session ended less than REPLACING ago, since its
- *   successor is then usually seconds away: a server restart), and for a GET or HEAD also when the
- *   lines fail it or have not begun to answer within REQUEST_WAIT. Any other method is sent at most
- *   once, over the lines: once it may have reached the server, its failure is the caller's.
+ *   with the reason and counted, when no session is live after waiting for one (see below), and
+ *   for a GET or HEAD also when the lines fail it or have not begun to answer within REQUEST_WAIT.
+ *   Any other method is sent at most once, over the lines: once it may have reached the server, its
+ *   failure is the caller's.
  * substrate.openSocket(path) → Wire — a WebSocket to the origin over a fresh stream, the updates
  *   socket's and the live screen's open(); directly, logged and counted, when no session is live
- *   (waiting for one as fetch does: at most FALLBACK_AFTER after the start, or while a session is
- *   being replaced) or the stream has not opened within REQUEST_WAIT.
+ *   after waiting for one as fetch does, or the stream has not opened within REQUEST_WAIT.
+ * The wait for a session, at most FALLBACK_AFTER: in the start's first FALLBACK_AFTER; whenever a
+ *   session ended less than REPLACING ago, since its successor is then usually seconds away (a
+ *   server restart); and whenever the lines have worked here and no wait has run out since — a
+ *   session redialling its lines, as on the app's return from the background, is back within a
+ *   second or two, and the network is the fallback, not the first try. A wait that runs out stops
+ *   the waiting until a line is up again, so a network the lines do not work from costs one wait,
+ *   not one per request.
  * substrate.quickestLine() → { origin, id } — where to fetch one large file from: of the lines that
  *   are up and answer (not soft down), the one with the smallest round trip the session measures.
  *   A large file goes to the system's own downloader over that one line rather than over every
@@ -93,6 +98,8 @@ export class Substrate {
   private readonly events: Diagnostics["events"] = [];
   private endedAt = 0;
   private startedAt = 0;
+  /** A line has come up since the last wait for a session ran out. */
+  private linesWork = false;
 
   constructor(
     private readonly origin: string,
@@ -108,6 +115,7 @@ export class Substrate {
     const onEvent = (event: ClientEvent) => {
       if (event.type === "fallback") return this.fellBack(event.url, event.reason);
       if (event.type === "session-end") this.endedAt = Date.now();
+      if (event.type === "line" && event.up) this.linesWork = true;
       this.events.push({ at: new Date().toISOString(), event });
       this.events.splice(0, this.events.length - KEPT);
     };
@@ -144,9 +152,27 @@ export class Substrate {
     const request = input instanceof Request && !init ? input : new Request(input, init);
     const { client, router } = this.start();
     client.resumed();
-    if (Date.now() - this.endedAt < REPLACING) await client.live(FALLBACK_AFTER);
+    // The router waits only in its own start window; a session being replaced or redialled is
+    // waited for here.
+    if (this.waitsAgain()) await this.live(client, FALLBACK_AFTER);
     return router.fetch(request);
   };
+
+  /** Whether a request waits for a session now beyond the start's window (see the header). */
+  private waitsAgain(): boolean {
+    return Date.now() - this.endedAt < REPLACING || this.linesWork;
+  }
+
+  /** How long a request waits for a session now: the rest of the start's window, or FALLBACK_AFTER. */
+  private waitMs(): number {
+    return this.waitsAgain() ? FALLBACK_AFTER : Math.max(0, FALLBACK_AFTER - (Date.now() - this.startedAt));
+  }
+
+  private async live(client: Client, ms: number): Promise<boolean> {
+    if (await client.live(ms)) return true;
+    if (ms > 0) this.linesWork = false;
+    return false;
+  }
 
   openSocket = (path: string): Wire => {
     const { client } = this.start();
@@ -185,12 +211,10 @@ export class Substrate {
       attach(ws as unknown as Inner, false);
     };
     void (async () => {
-      // Waiting is worth it only while a session may still come: in the start's first
-      // FALLBACK_AFTER, or while one that just ended is replaced. With none otherwise (a line list
-      // this page cannot use, say), every open would wait FALLBACK_AFTER for nothing.
-      const now = Date.now();
-      const wait = now - this.endedAt < REPLACING ? FALLBACK_AFTER : Math.max(0, FALLBACK_AFTER - (now - this.startedAt));
-      if (!(await client.live(wait))) return direct(wait > 0 ? `no live session within ${wait} ms` : "no live session");
+      // Waiting is worth it only while a session may still come (see the header). With none
+      // otherwise (a line list this page cannot use, say), every open would wait for nothing.
+      const wait = this.waitMs();
+      if (!(await this.live(client, wait))) return direct(wait > 0 ? `no live session within ${wait} ms` : "no live session");
       const opening = client.openWebSocket(path);
       try {
         const ws = await within(opening, REQUEST_WAIT);

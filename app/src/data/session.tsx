@@ -27,6 +27,12 @@
  *
  * Signing out, or signing in as somebody else, clears every query this account fetched, so no
  * screen can show one account's data to another.
+ *
+ * The access token is kept fresh rather than waited on to be refused: it is refreshed a minute
+ * before it expires while the app runs, before a request when it has expired anyway, and on the
+ * return to the foreground before the updates socket dials again; a socket dialling with one that
+ * has expired starts a refresh for its next dial. A request refused with 401 still refreshes and
+ * retries once. Only cheese-auth saying the session is over signs anybody out.
  */
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { createContext, ReactNode, useContext, useEffect, useState, useSyncExternalStore } from "react";
@@ -45,17 +51,30 @@ export const defaultServer = process.env.EXPO_PUBLIC_DEFAULT_SERVER || "https://
 const SERVER_KEY = "server";
 const SESSION_KEY = "session";
 
+/** How long before the access token expires it is refreshed. */
+const EARLY = 60_000;
+/** How long after a failed refresh the next is sent, unless a request was refused meanwhile. */
+const RETRY_AFTER = 5_000;
+
 type SignUpForm = { username: string; nickname: string; password: string; email: string; code: string };
 
 export class Connection {
   readonly substrate: Substrate;
   readonly mt: MtClient;
   readonly updates = new UpdatesStore();
-  readonly token = () => this.session?.accessToken ?? null;
+  /** The access token now, for a socket about to dial. One that has expired or is about to starts
+   * a refresh, so the socket's next dial carries the new one. */
+  readonly token = () => {
+    if (this.expiring()) void this.refresh();
+    return this.session?.accessToken ?? null;
+  };
   readonly presence = new Presence(() => (this.session ? this.mt : null));
   private socket: UpdatesSocket | null = null;
   private session: auth.Session | null = storage.getJson<auth.Session>(SESSION_KEY);
   private readonly listeners = new Set<() => void>();
+  private refreshing: Promise<string | null> | null = null;
+  private failedAt = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     readonly origin: string,
@@ -66,23 +85,11 @@ export class Connection {
     this.mt = createMtClient({
       origin,
       fetch: this.substrate.fetch,
-      token: () => this.session?.accessToken ?? null,
-      reauthorize: async () => {
-        try {
-          const fresh = await auth.refresh(origin);
-          this.adopt(fresh);
-          return fresh.accessToken;
-        } catch (e) {
-          // Signed out only when cheese-auth says the session is over. No network, a timeout or a
-          // 5xx from a proxy fails this request and nothing else: the next one tries again.
-          if (e instanceof auth.AuthError && (e.status === 401 || e.status === 403)) this.adopt(null);
-          else console.warn(`refresh failed, still signed in: ${String(e)}`);
-          return null;
-        }
-      },
+      token: () => this.fresh(),
+      reauthorize: () => this.refresh(true),
     });
+    this.schedule();
   }
-
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -97,14 +104,69 @@ export class Connection {
     if (next) storage.setJson(SESSION_KEY, next);
     else storage.remove(SESSION_KEY);
     this.session = next;
+    this.schedule();
     this.listeners.forEach((l) => l());
+  }
+
+  /** Whether the access token has expired or expires within EARLY. */
+  private expiring(): boolean {
+    const token = this.session?.accessToken;
+    const until = token ? auth.expiresAt(token) : null;
+    return until !== null && until - Date.now() < EARLY;
+  }
+
+  /** The access token, refreshed first when it has expired or is about to. */
+  private async fresh(): Promise<string | null> {
+    if (this.expiring()) await this.refresh();
+    return this.session?.accessToken ?? null;
+  }
+
+  /**
+   * A new access token, or null when there is none to be had now. One refresh at a time; after a
+   * failure the next is not sent for RETRY_AFTER unless a request was refused (forced), so sockets
+   * redialling every second do not each send one while the network is down.
+   * Signed out only when cheese-auth says the session is over. No network, a timeout or a 5xx from
+   * a proxy fails this refresh and nothing else: the next one tries again.
+   */
+  private refresh(forced = false): Promise<string | null> {
+    if (this.refreshing) return this.refreshing;
+    if (!this.session || (!forced && Date.now() - this.failedAt < RETRY_AFTER)) return Promise.resolve(null);
+    this.refreshing = auth
+      .refresh(this.origin)
+      .then(
+        (fresh) => {
+          this.adopt(fresh);
+          return fresh.accessToken;
+        },
+        (e: unknown) => {
+          this.failedAt = Date.now();
+          if (e instanceof auth.AuthError && (e.status === 401 || e.status === 403)) this.adopt(null);
+          else console.warn(`refresh failed, still signed in: ${String(e)}`);
+          return null;
+        },
+      )
+      .finally(() => {
+        this.refreshing = null;
+      });
+    return this.refreshing;
+  }
+
+  /** A refresh EARLY before the access token expires, while the app runs. A suspended app misses
+   * it; resumed() catches up. */
+  private schedule() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const token = this.session?.accessToken;
+    const until = token ? auth.expiresAt(token) : null;
+    if (until === null) return;
+    this.timer = setTimeout(() => void this.refresh(), Math.max(0, until - EARLY - Date.now()));
   }
 
   startSocket() {
     if (this.socket || !this.session) return;
     this.socket = new UpdatesSocket({
       store: this.updates,
-      path: () => `/mt/updates?token=${encodeURIComponent(this.session?.accessToken ?? "")}`,
+      path: () => `/mt/updates?token=${encodeURIComponent(this.token() ?? "")}`,
       open: this.substrate.openSocket,
     });
     this.socket.start();
@@ -115,13 +177,16 @@ export class Connection {
     this.socket = null;
   }
 
-  /** The app came back to the foreground: the socket may be silently dead. The substrate looks
-   * for the suspension itself, on the socket's redial. */
+  /** The app came back to the foreground: the socket may be silently dead, and the access token
+   * may have expired while it was away, so it is refreshed before the socket dials again. The
+   * substrate looks for the suspension itself, on the socket's redial. */
   resumed() {
-    this.socket?.resumed();
+    if (!this.expiring()) this.socket?.resumed();
+    else void this.refresh(true).then(() => this.socket?.resumed());
   }
 
   close() {
+    if (this.timer) clearTimeout(this.timer);
     this.stopSocket();
     this.substrate.close();
   }
@@ -169,7 +234,8 @@ type Value = {
   user: auth.AuthUser | null;
   mt: MtClient | null;
   substrate: Substrate;
-  /** The access token now, read when a socket dials so a reconnect carries a refreshed one. */
+  /** The access token now, read when a socket dials so a reconnect carries a refreshed one; one
+   * about to expire starts a refresh. */
   token: () => string | null;
   signIn: (username: string, password: string) => Promise<void>;
   signUp: (form: SignUpForm) => Promise<void>;
