@@ -36,7 +36,7 @@ import { useEffect, useRef, useState, type ElementRef } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { holderText, useLiveScreen } from "../../data/screen";
-import { useFrame, useNav } from "../../nav/NavProvider";
+import { useFrame, useFrameVisible, useNav } from "../../nav/NavProvider";
 import { hasTouchKeyboard, keyboardInsetKnown, useKeyboardInset } from "../../platform/keyboardInset";
 import { TerminalView, type TerminalViewHandle } from "../../platform/terminal/TerminalView";
 import { writeClipboard } from "../../platform/clipboard";
@@ -111,7 +111,7 @@ export function ScreenFrame() {
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
   const term = useRef<TerminalViewHandle>(null);
-  const { state, screen } = useLiveScreen(sessionId);
+  const { state, screen } = useLiveScreen(sessionId, useFrameVisible());
   const [ctrl, setCtrl] = useState(false);
   const [alt, setAlt] = useState(false);
   const repeat = useRef<{ delay?: ReturnType<typeof setTimeout>; every?: ReturnType<typeof setInterval> }>({});

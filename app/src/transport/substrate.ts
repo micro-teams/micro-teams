@@ -28,6 +28,11 @@
  * substrate.diagnostics() → Diagnostics — everything the lines panel shows and copies: the client's
  *   stats (session, every line, every stream), the fallbacks with their reasons, and the latest
  *   events (lines up and down, sessions started and ended).
+ * Every fetch and openSocket first lets the client look for a suspension (client.resumed()): the
+ *   OS suspends an app in the background, and the first thing the app does on its return is often
+ *   to open a socket. A session the server has ended meanwhile is then replaced before the socket
+ *   waits for it, and one the server still holds is redialled; see PROTOCOL.md section 5.6 of
+ *   multipath.
  * substrate.close() — says goodbye to the server, if the client started; for a Connection being
  *   replaced.
  *
@@ -138,12 +143,14 @@ export class Substrate {
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request && !init ? input : new Request(input, init);
     const { client, router } = this.start();
+    client.resumed();
     if (Date.now() - this.endedAt < REPLACING) await client.live(FALLBACK_AFTER);
     return router.fetch(request);
   };
 
   openSocket = (path: string): Wire => {
     const { client } = this.start();
+    client.resumed();
     let inner: Inner | null = null;
     let dropped = false;
     const wire: Wire = {

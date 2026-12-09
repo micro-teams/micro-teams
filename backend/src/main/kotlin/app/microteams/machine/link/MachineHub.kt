@@ -59,6 +59,7 @@
 
 package app.microteams.machine.link
 
+import java.io.IOException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -246,8 +247,9 @@ class HubMachine(val machineId: String) {
      *
      * A machine's session can already be closed when an unrelated event (a viewer detaching, a
      * readopt after a burst of reconnects) sends to it, and the container then throws
-     * IllegalStateException. One missed message is resynced by the next attach, so it is logged
-     * rather than allowed to fail the caller.
+     * IllegalStateException, or IOException when the connection breaks under the write. One missed
+     * message is resynced by the next connection, on which the connector starts with no viewer and
+     * the hub subscribes again those it has, so it is logged rather than failing the caller.
      */
     fun send(msg: LinkMsg) {
         try {
@@ -256,6 +258,8 @@ class HubMachine(val machineId: String) {
             logger.warn(
                 "dropped a send to a machine whose control-link session was already closed: ${e.message}",
             )
+        } catch (e: IOException) {
+            logger.warn("dropped a send to a machine whose control link broke: ${e.message}")
         }
     }
 
@@ -474,7 +478,8 @@ class MachineHub(screenFns: Map<String, ScreenFn> = emptyMap()) {
     /**
      * Re-provision an already-registered screen after the machine (re)connects: an `adopt`
      * session.create makes the connector re-drive the surviving tmux session, or report it gone.
-     * The connector remembers no viewer from before, so every attached viewer is subscribed again.
+     * The connector keeps no viewer across a lost connection, so every attached viewer is
+     * subscribed again.
      */
     fun readoptScreen(
         machineId: String,

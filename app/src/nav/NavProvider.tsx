@@ -10,7 +10,9 @@
  *   nothing to go back to: a section's root, or a detail drawn beside its list in a wide window
  *   (a section in ONE_PANE has no list beside it, so there it is a page like any other).
  * useFrame() → the Frame the calling screen is drawn for (its key and params).
- * <FrameProvider frame> — what the shell wraps each drawn frame in, so useFrame() can answer.
+ * useFrameVisible() → whether that frame is on screen now: the shell keeps hidden frames mounted.
+ * <FrameProvider frame visible?> — what the shell wraps each drawn frame in, so useFrame() and
+ *   useFrameVisible() can answer; visible defaults to true.
  *
  * Example: const { open, backFor } = useNav(); open(self, "thread", { id: 5 });
  *   <Header title="chat" onBack={backFor(self)} />
@@ -46,6 +48,7 @@ type Api = {
 
 const NavCtx = createContext<Api | null>(null);
 const FrameCtx = createContext<S.Frame | null>(null);
+const VisibleCtx = createContext(true);
 
 export function NavProvider({ children }: { children: ReactNode }) {
   const [nav, setNav] = useState(() => {
@@ -117,8 +120,16 @@ export function useNav(): Api {
   return v;
 }
 
-export function FrameProvider({ frame, children }: { frame: S.Frame; children: ReactNode }) {
-  return <FrameCtx.Provider value={frame}>{children}</FrameCtx.Provider>;
+export function FrameProvider({ frame, visible = true, children }: { frame: S.Frame; visible?: boolean; children: ReactNode }) {
+  return (
+    <FrameCtx.Provider value={frame}>
+      <VisibleCtx.Provider value={visible}>{children}</VisibleCtx.Provider>
+    </FrameCtx.Provider>
+  );
+}
+
+export function useFrameVisible(): boolean {
+  return useContext(VisibleCtx);
 }
 
 export function useFrame(): S.Frame {

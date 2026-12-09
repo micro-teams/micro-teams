@@ -176,6 +176,11 @@ func (h *Host) moveOntoClient() {
 func (h *Host) reportLink(url string, held time.Duration, err error) {
 	h.logLink(url, held, err)
 	h.markLinkDown(err)
+	// The backend subscribes again, on the next link, the viewers it still has; a viewer it has
+	// forgotten meanwhile would otherwise hold its screen's window at its size for nobody.
+	if held > 0 && h.mgr != nil {
+		h.mgr.ForgetViewers()
+	}
 }
 
 // linkLogEvery bounds how often a machine that cannot connect repeats itself: the loop retries every
