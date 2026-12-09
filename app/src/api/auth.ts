@@ -6,6 +6,11 @@
  * login(origin, username, password), register(origin, form), sendSignUpCode(origin, email),
  *   refresh(origin) → Session (refresh rides the httpOnly cookie the browser, or the native
  *   cookie store, keeps; one in flight at a time, see below), logout(origin, token).
+ * expiresAt(token) → when an access token stops being accepted, in ms since the epoch, or null
+ *   when the token cannot be read.
+ * Every call to cheese-auth gives up after TIMEOUT: a response lost on the way back (a connection
+ *   that died while the app was away) otherwise left a refresh pending forever, and every request
+ *   waiting for it with it.
  * uploadAvatar(origin, token, picture) → avatarId — a picture to cheese-auth, always as the
  *   signed-in person, even for an agent's face (only pointing a profile at it differs).
  * updateProfile(origin, token, userId, profile) — the caller's own profile; cheese-auth replaces
@@ -30,17 +35,29 @@ export class AuthError extends Error {
   }
 }
 
+const TIMEOUT = 15_000;
+
 async function call<T>(origin: string, path: string, body?: unknown, token?: string): Promise<T> {
-  const res = await fetch(`${origin}/api${path}`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
+  // An AbortController rather than AbortSignal.timeout, which not every React Native has.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), TIMEOUT);
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(`${origin}/api${path}`, {
+      method: "POST",
+      credentials: "include",
+      signal: abort.signal,
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    text = await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
   const json = text ? (JSON.parse(text) as { message?: string; data?: T }) : {};
   if (!res.ok) throw new AuthError(json.message ?? `HTTP ${res.status}`, res.status);
   return json.data as T;
@@ -56,6 +73,18 @@ export const register = (
 
 export const sendSignUpCode = (origin: string, email: string) =>
   call<unknown>(origin, "/users/verify/email", { email });
+
+/** cheese-auth signs its own validUntil, in ms, into the payload of the token it issues. */
+export function expiresAt(token: string): number | null {
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(part + "=".repeat((4 - (part.length % 4)) % 4))) as { payload?: { validUntil?: unknown } };
+    const until = claims.payload?.validUntil;
+    return typeof until === "number" ? until : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * One refresh at a time per origin. The refresh cookie ROTATES: every refresh spends it and sets a

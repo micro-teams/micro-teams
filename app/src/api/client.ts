@@ -42,7 +42,8 @@ async function failIfRefused(response: Response): Promise<void> {
 
 export function createMtClient(opts: {
   origin: string;
-  token: () => string | null;
+  /** The token to send; may refresh it first. */
+  token: () => string | null | Promise<string | null>;
   /** A fresh token after a 401, or null when the session is over. */
   reauthorize: () => Promise<string | null>;
   fetch?: typeof fetch;
@@ -54,8 +55,8 @@ export function createMtClient(opts: {
   const unsent = new WeakMap<Request, Request>();
 
   const auth: Middleware = {
-    onRequest({ request }) {
-      const token = opts.token();
+    async onRequest({ request }) {
+      const token = await opts.token();
       if (token) request.headers.set("Authorization", `Bearer ${token}`);
       unsent.set(request, request.clone());
       return request;
