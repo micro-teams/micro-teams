@@ -166,6 +166,11 @@ services:
   # linux/amd64 from the multipath module the CLI pins). The line list is this deployment's own file,
   # read on every request, so a line is added or removed without a restart (deploy/README.md). The
   # limits are the protocol's defaults, spelled out; the status port is the container's own.
+  #
+  # Each stream goes to nginx's PROXY protocol port, opened by a header with the session's client
+  # address, so nginx and the backend see who made the request rather than this container. The port
+  # says the session's scheme: nginx:81 for an https origin, nginx:82 for plain http (MULTIPATH_TARGET,
+  # which gen-env.sh writes; nginx.conf, the top).
   multipath:
     image: alpine:3.22
     restart: unless-stopped
@@ -176,7 +181,8 @@ services:
     command:
       - /opt/multipath/multipath-server
       - -listen=:8080
-      - -target=nginx:80
+      - -target=${MULTIPATH_TARGET:-nginx:81}
+      - -proxy-protocol
       - -lines-file=/opt/multipath/lines.json
       - -status=127.0.0.1:9101
       - -status-every=1m

@@ -1,15 +1,20 @@
 # MicroTeams — deployment bundle
 
-This is a self-contained deployment: stock Docker images (nginx, a JRE, postgres) with this
-project's build artifacts **bind-mounted** into them. There are no custom images to build or pull
-from a registry, and every image is pinned by digest so a deploy is reproducible.
+This is a self-contained deployment: stock Docker images (nginx, a JRE, postgres, alpine) and the
+cheese-auth image, with this project's build artifacts **bind-mounted** into them. There are no
+custom images to build, and every image is pinned by digest so a deploy is reproducible.
+
+This file is the whole manual: installing, what the proxy in front must do, how a request's origin
+and client address reach the backend, lines, operator access, and upgrading. The comments in
+`docker-compose.yml` and `nginx.conf` say the same things where they are configured.
 
 ## What's in here
 
 ```
 docker-compose.yml     the five services (nginx, multipath, backend, cheese-auth, postgres)
-nginx.conf             the domain-independent gateway (SPA + /api + /mt + /multipath/v3/)
-gen-env.sh             generates .env with fresh random secrets
+nginx.conf             the domain-independent gateway (SPA + /api + /mt + /multipath/v3/): :80 for
+                       the proxy in front, :81/:82 for the multipath server (see "Origin and client")
+gen-env.sh             generates .env with fresh random secrets, and a first multipath/lines.json
 init/                  postgres first-init SQL (creates the "microteams" schema)
 CREATE.sql             the full table structure this build expects (reference only — see Upgrading)
 backend/backend.jar    the backend
@@ -20,7 +25,8 @@ multipath/             multipath-server (shipped, linux/amd64), the far end of e
                        own line list (NOT shipped: gen-env.sh writes a first one; see "Lines")
 frontend/dist/         the marketing site at /, the built web client under /app/ (static,
                        domain-independent), /version, and the installable clients under /downloads/
-applets/               cli.js + claude.js (mounted into the backend, swappable)
+applets/               one script per agent driver (cli, claude, codex, pi, agy, dsh), mounted into
+                       the backend and swappable without touching the jar
 connector/             the CLI distribution served to fresh machines: per-target dirs each
                        holding the `microteams` binary, the `multipath-client` it runs, and a
                        static `tmux` (Linux only — see below)
@@ -63,23 +69,27 @@ connector/darwin-arm64/{microteams,multipath-client}   # install.sh copies the m
 
 It is bind-mounted read-only into the backend at `/app/connector` (the default
 `application.connector-binaries-dir`). It lives at the top level, **not** under `app_data/`, because
-it is a shipped build artifact, not state — `app_data/` holds only what you back up. To refresh the
-CLI for all machines, replace the binaries here and `docker compose up -d` — connected machines
-self-update via `microteams update`.
+it is a shipped build artifact, not state — `app_data/` holds only what you back up. Replacing the
+binaries here (no restart needed) changes what fresh machines install and what an update fetches.
+**Machines already connected do not update themselves:** each keeps its connector until somebody
+runs `microteams update` on it, or pushes it an update from the operator port (see "Operator
+access"). An old connector works with a newer backend.
 
 ## Deploy
 
 ```bash
 MULTIPATH_ORIGIN=https://<your-domain> bash gen-env.sh
-                        # once: writes .env (random secrets + config placeholders), app_data/
-                        # and multipath/lines.json (one line: your public origin; see "Lines")
+                        # once: writes .env (random secrets, config placeholders, MULTIPATH_TARGET
+                        # from the origin's scheme), app_data/ and multipath/lines.json (one line:
+                        # your public origin; see "Lines")
 # --> now edit .env: fill in the EMAIL_SMTP_* values (see "Email" below)
 chmod +x multipath/multipath-server   # a downloaded bundle zip does not keep the executable bit
 docker compose up -d
 docker compose ps       # wait until every service shows "healthy"
 ```
 
-That's it. When all six services are healthy the stack is up, listening on **port 80**.
+That's it. When all five services are healthy the stack is up, listening on **port 80** (or
+`NGINX_HTTP_PORT` from `.env`).
 
 Nothing else is required to run this. If you also want to be able to see which machines are out
 there and what build each is running — and to push one of them an update — see
@@ -106,12 +116,16 @@ domain-agnostic: one instance can sit behind several domains, with nothing about
 
 Put your own reverse proxy (Caddy, nginx, a cloud LB — whatever terminates TLS) in front of port
 80 and point your domain at it. Nothing here bakes in a domain: the frontend uses same-origin
-relative paths and the backend derives absolute URLs from the `X-Forwarded-Proto`/`X-Forwarded-Host`
-your proxy sets, so the **same bundle works behind any domain**. Your proxy must:
+relative paths and the backend learns the public origin of every request from what your proxy
+forwards (see "Origin and client" below), so the **same bundle works behind any domain**. Your
+proxy must:
 
-- **Forward `X-Forwarded-Proto` and `X-Forwarded-Host`.** They are how the backend learns its own
-  public URL to bake into `install.sh` and the connector download links. Get these wrong and machines
-  are handed the internal address and can't enroll.
+- **Say what the browser asked for.** Pass the public host on in `Host` (or in `X-Forwarded-Host`),
+  port included when it is not the scheme's own, and set `X-Forwarded-Proto: https` when it
+  terminates TLS. The backend compares a browser's `Origin` with this, for CORS and for every
+  WebSocket handshake: get it wrong and every POST is refused, every terminal and update socket that
+  is not carried by MultiPath is refused with 403, and machines are handed the wrong address to
+  enroll at and download from.
 - **Upgrade WebSocket connections.** Two live channels ride WS: the machine control link
   (`/mt/machine/...`) and the terminal stream that renders an agent's screen in the browser. A proxy
   that doesn't pass `Upgrade`/`Connection` headers gives you a working UI where terminals never load
@@ -127,7 +141,48 @@ your proxy sets, so the **same bundle works behind any domain**. Your proxy must
   from the origin" makes it explicit.
 
 **Cloudflare Tunnel** works with no extra config: `cloudflared` sets the forwarded headers and
-handles WebSocket automatically. Just point a tunnel at `http://<host>:80`.
+handles WebSocket automatically. Just point a tunnel at `http://<host>:80`. Cloudflare proxying to
+an origin of yours (Full TLS) works the same: it sends `X-Forwarded-Proto: https`, the client in
+`X-Forwarded-For` and `CF-Connecting-IP`, and the public `Host`.
+
+## Origin and client: what the backend is told about a request
+
+Every request reaches the backend through the bundle's nginx, by one of two ways in:
+
+| nginx port | Who connects | Scheme the backend is told | Client address the backend is told |
+|---|---|---|---|
+| `:80` (published) | your proxy, or a browser when there is none | `X-Forwarded-Proto` from the proxy, else `http` | the last public address in `X-Forwarded-For` (the proxy's chain plus the address nginx saw) |
+| `:81` / `:82` (not published) | the multipath server, one connection per stream | `https` on `:81`, `http` on `:82` | the session's client, from the PROXY protocol header |
+
+The host is the request's own on both (`X-Forwarded-Host` if your proxy sends one, else `Host`, port
+included), and nginx passes the port on in `X-Forwarded-Port`. The backend runs with
+`server.forward-headers-strategy=native`: Tomcat takes these headers as the request's scheme, host,
+port and client address whenever the request comes from a private address — the bundle's nginx
+always does. Without them the backend would see nginx's plain-HTTP hop, and a browser's
+`https://...` Origin would fail the same-origin check Spring makes on every WebSocket handshake.
+
+**MultiPath and the PROXY protocol.** A client of MultiPath brings up one session over every line
+at once; the multipath server opens a fresh connection to nginx for each stream of it and starts
+that connection with a PROXY protocol v2 header (`-proxy-protocol`): a few bytes, before the
+request, saying who the client is. The client of a session is the address of its first link, as
+the proxy in front of that line reported it (`CF-Connecting-IP`, else the first `X-Forwarded-For`
+entry, else the connection's peer). nginx takes the header only on `:81`/`:82`, which only the
+multipath server can reach, and refuses a connection there without one. The stream carries the
+request exactly as the client made it to the origin, `Host` included, so every location answers it
+as it answers the same request on `:80`.
+
+The port the multipath server hands streams to is `MULTIPATH_TARGET` in `.env`: `nginx:81` when the
+public origin is https (the default when unset), `nginx:82` when it is plain http. `gen-env.sh`
+writes it from `MULTIPATH_ORIGIN`; a deployment moving between http and https changes it with the
+origin (`docker compose up -d multipath`).
+
+**What to trust these for.** Scheme and host are safe to use for same-origin decisions and absolute
+URLs: a web page cannot set `X-Forwarded-*` headers on a browser's request, so a hostile page cannot
+make its own origin look like yours. The client address is for logs and display only: nginx passes
+on whatever arrives on `:80`, so anyone who can reach `:80` (or the origin behind your CDN) without
+going through your proxy can write their own `X-Forwarded-For`, and a session's first link through
+a tunnel (frp, for example) reports the tunnel's address unless the tunnel itself passes the
+client's on. Never authorize anything on it.
 
 ## Operator access (off by default)
 
@@ -339,10 +394,8 @@ session, link and REJECT, and every minute a counters line
 (`docker compose logs multipath | grep status:`); the same counters are JSON on its status port,
 `docker compose exec multipath wget -qO- 127.0.0.1:9101`.
 
-PROXY protocol (the client's address passed on to nginx) is not enabled: nginx takes the header
-only on a listener of its own, so it would need a second server block with every location of this
-one. Until then nginx sees the multipath container as the address of every request that came over
-a line, and the client's address is in the multipath server's log.
+Requests that come over the lines reach nginx with the session's client address (the PROXY
+protocol, see "Origin and client"); the multipath server's log has it too, per session and link.
 
 ## TLS in front, and the order of a reload
 
@@ -350,8 +403,11 @@ The bundle's `nginx.conf` is the plain server block on port 80. A deployment tha
 this nginx as well (for lines that reach the host directly) has its own copy of the server block for
 `:443` (on the production host, a hand-kept `nginx-tls.conf` mounted by
 `docker-compose.override.yml`). That copy must carry every location this file has — in particular
-`location /multipath/v3/`, the `log_format`/`access_log` and the `gzip` settings — and has to be
-brought in step by hand whenever `nginx.conf` changes.
+`location /multipath/v3/`, the `log_format`/`access_log` and the `gzip` settings — and the same
+forwarded headers (`X-Forwarded-Proto $fwd_proto`, `X-Forwarded-Host $fwd_host`, `X-Forwarded-Port
+$fwd_port`, `X-Forwarded-For $fwd_for`; the maps are in `nginx.conf` and shared by every server
+block), and has to be brought in step by hand whenever `nginx.conf` changes. It needs no
+`listen ... proxy_protocol`: the multipath server talks only to `:81`/`:82` of `nginx.conf`.
 
 nginx resolves the literal upstream names (`backend`, `cheese-auth`) once, when it loads its
 configuration. **Reload nginx only after the containers it proxies to are up**: a reload while the
@@ -378,21 +434,53 @@ message carries a `clientToken` for exactly this reason and the server de-duplic
 new that retries a write automatically needs its own equivalent; it cannot inherit one from the
 network.
 
+## Upgrading
+
+A new bundle is a new set of files for the same directory; state (`app_data/`, `.env`,
+`multipath/lines.json`) is never part of one. In order:
+
+1. **Compare** the new bundle with what runs, file by file: `docker-compose.yml`, `nginx.conf`,
+   `gen-env.sh`, `init/`, `applets/`, `connector/`, `multipath/multipath-server`,
+   `backend/backend.jar`, `frontend/dist/`, and `CREATE.sql` (see "Schema reference" below). Read
+   what changed in `docker-compose.yml` and `nginx.conf` before taking them: a local edit (an image
+   digest kept on purpose, say) is yours to carry over.
+2. **Back up** `app_data/` (as root: the database files belong to the postgres container's user) and
+   `.env`, and dump the database (`docker compose exec -T postgres pg_dump -U "$POSTGRES_USER" -Fc
+   "$POSTGRES_DB" > backup.pgdump`).
+3. **Replace files in place.** Overwrite the jar, `applets/*.js`, the binaries under `connector/`
+   and `nginx.conf` (`cp -f`); for `frontend/dist/` clear its *contents* and copy the new ones in
+   (`rsync -a --delete new/frontend/dist/ frontend/dist/`). Do **not** `rm -rf` a directory that is
+   bind-mounted into a container and recreate it: the mount follows the original inode, so the
+   container keeps serving the deleted one and you get `403 directory index forbidden` / `500` until
+   it is restarted. The multipath server is the exception: a running executable cannot be
+   overwritten (`Text file busy`), so copy the new one beside it and rename it over the old
+   (`cp new/multipath/multipath-server multipath/.new && chmod +x multipath/.new && mv multipath/.new multipath/multipath-server`).
+4. **Make it take effect**, nginx first when its configuration changed, because the other services'
+   new behaviour may depend on it (a new port, say):
+   - `nginx.conf`: `docker compose exec nginx nginx -t && docker compose exec nginx nginx -s reload`.
+   - `docker-compose.yml` or `.env`: `docker compose up -d` recreates exactly the services whose
+     definition changed.
+   - the jar: `docker compose restart backend` (it is bind-mounted, so `up -d` alone keeps the old
+     JVM running).
+   - the multipath server: `docker compose restart multipath`. Every client notices within a second
+     and starts a new session within two.
+   - applets, `connector/`, `frontend/dist/`: nothing; they are read when asked for.
+   Then wait until `docker compose ps` shows every service healthy, and reload nginx once more (see
+   "TLS in front, and the order of a reload").
+5. **Check** `curl -s http://127.0.0.1/version` (the new build), that the app's files answer with
+   `Cache-Control: no-cache` (`curl -sI http://127.0.0.1/app/sw.js`), and the multipath server's log
+   (`docker compose logs --since 5m multipath`: links come up).
+6. **Connectors** are not part of this: each connected machine keeps its own until it is updated
+   (see "Fresh-machine install").
+
+**From a bundle before the PROXY protocol** (one whose `nginx.conf` has no `listen 81`): take the new
+`nginx.conf` and reload nginx *before* the new `docker-compose.yml` starts the multipath server with
+`-proxy-protocol` toward `:81`, or every stream fails until it is. A deployment whose public origin
+is plain http also adds `MULTIPATH_TARGET=nginx:82` to `.env` (see "Origin and client").
+
 ## Notes
 
 - **Secrets** live only in `.env` (chmod 600), generated locally, never committed.
-- **Upgrading**: replace `backend/backend.jar`, `frontend/dist/`, or `applets/` with a newer build
-  and `docker compose up -d` again (applets can even be swapped without touching the jar). Replace
-  files **in place** — overwrite the jar, and for a directory like `frontend/dist/` clear its
-  *contents* and copy the new ones in. Do **not** `rm -rf` a directory that's bind-mounted into a
-  container and recreate it: the mount follows the original inode, so the container keeps serving
-  the deleted one and you get `403 directory index forbidden` / `500` until you restart the
-  container. In-place replacement needs no restart; the jar does (`docker compose restart backend`).
-  The multipath server is the exception to "in place": a running executable cannot be overwritten
-  (`Text file busy`), so copy the new one beside it and rename it over the old
-  (`cp new/multipath/multipath-server multipath/.new && chmod +x multipath/.new && mv multipath/.new multipath/multipath-server`),
-  then `docker compose restart multipath`. Every client notices within a second and starts a new
-  session within two; `lines.json` is never part of a bundle and stays as it is.
 - **Schema reference (`CREATE.sql`).** The bundle root carries the full table structure this build
   expects, generated from the backend's JPA entities. It is **not applied on deploy** — the backend
   manages its own tables (`ddl-auto=update` creates and adds, but never drops or rewrites). It's here
@@ -402,5 +490,6 @@ network.
   automatic `update` won't do for you (it never drops or alters existing columns).
 - **Live agents survive a backend restart.** Their terminals run in tmux on each machine, and the
   backend re-adopts them when the machine reconnects — so upgrading the jar doesn't kill running
-  agents. Connected machines self-update their own connector via `microteams update`.
+  agents. Connectors are not upgraded by a deploy: see "Fresh-machine install" for how a connected
+  machine gets a new one.
 - **Images** are digest-pinned in `docker-compose.yml`; to move to newer bases, update the digests.

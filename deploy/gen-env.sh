@@ -5,7 +5,9 @@
 #
 # It also writes the multipath server's line list, multipath/lines.json, when there is none: one
 # line, MULTIPATH_ORIGIN (default http://localhost). The list is this deployment's own file and no
-# bundle carries one; README.md ("Lines") says what belongs in it.
+# bundle carries one; README.md ("Lines") says what belongs in it. The origin's scheme also goes into
+# .env as MULTIPATH_TARGET: the nginx port the multipath server hands its streams to, which tells the
+# backend whether the session's origin is https (nginx:81) or plain http (nginx:82).
 #
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -15,6 +17,13 @@ if [ ! -f multipath/lines.json ]; then
     printf '{"lines": [\n  {"id": "origin", "url": "%s"}\n]}\n' "${MULTIPATH_ORIGIN:-http://localhost}" > multipath/lines.json
     echo "Wrote multipath/lines.json with one line, ${MULTIPATH_ORIGIN:-http://localhost}: make it this deployment's public origin."
 fi
+
+ORIGIN="${MULTIPATH_ORIGIN:-http://localhost}"
+case "$ORIGIN" in
+    https://*) TARGET=nginx:81 ;;
+    http://*)  TARGET=nginx:82 ;;
+    *) echo "MULTIPATH_ORIGIN must start with https:// or http://, not: $ORIGIN" >&2; exit 1 ;;
+esac
 
 if [ -f .env ]; then
     echo "refusing to overwrite an existing .env (delete it yourself to regenerate secrets)" >&2
@@ -44,6 +53,11 @@ EMAIL_SMTP_USERNAME=
 EMAIL_SMTP_PASSWORD=
 EMAIL_SMTP_SSL_ENABLE=false
 EMAIL_DEFAULT_FROM=MicroTeams <no-reply@your-domain.example>
+
+# --- MultiPath --------------------------------------------------------------
+# Where the multipath server hands each stream: nginx:81 when the public origin is https, nginx:82
+# when it is plain http (from MULTIPATH_ORIGIN, $ORIGIN). Change it with the origin.
+MULTIPATH_TARGET=$TARGET
 EOF
 chmod 600 .env
 
