@@ -239,7 +239,7 @@
         <dependency>
             <groupId>org.eclipse.jgit</groupId>
             <artifactId>org.eclipse.jgit</artifactId>
-            <version>7.8.1.202611041320-r</version>
+            <version>8.0.0.202612020050-r</version>
         </dependency>
         <!-- Smart-HTTP git server: lets an agent (or human) clone/commit/push a team's document
              tree as an ordinary git remote. Kept at the same version as jgit core. -->
